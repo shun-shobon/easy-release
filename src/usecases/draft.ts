@@ -1,7 +1,7 @@
 import type { Config } from "../services/config";
 import type { ReleaseContext } from "../services/definitions";
 import type { PreparationService } from "../services/preparation";
-import { parseManagedBranch, releaseNames } from "../services/release-names";
+import { parseManagedBranch } from "../services/release-names";
 import type { ReleaseService } from "../services/releases";
 
 export type DraftServices = {
@@ -33,10 +33,7 @@ export async function draft(config: Config, context: ReleaseContext, services: D
   }
 
   await services.preparation.verifyMerged(config, event.mergeCommit, version);
-  const release = await services.releases.ensureDraft(
-    releaseNames(config, version).tag,
-    event.mergeCommit,
-  );
+  const release = await services.releases.ensureDraft(config, version, event.mergeCommit);
 
   return { ready: true as const, version, ...release };
 }

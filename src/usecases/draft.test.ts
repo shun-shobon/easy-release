@@ -16,6 +16,7 @@ const result = {
   commit: sha,
   releaseId: 9,
   releaseUrl: "https://github.com/o/r/releases/9",
+  prerelease: false,
 };
 
 function services() {
@@ -57,7 +58,7 @@ describe("draft", () => {
     expect(dependencies.preparation.verifyMerged).not.toHaveBeenCalled();
   });
 
-  it.each(["feature/test", "release/prepare-v1.2", "release/prepare-v1.2.3-rc.1"])(
+  it.each(["feature/test", "release/prepare-v1.2", "release/prepare-v1.2.3-rc"])(
     "skips unrelated branch %s without calling services",
     async (unrelated) => {
       const dependencies = services();
@@ -94,9 +95,27 @@ describe("draft", () => {
         releaseId: 9,
       });
       expect(dependencies.preparation.verifyMerged).toHaveBeenCalledWith(config, sha, "1.2.3");
-      expect(dependencies.releases.ensureDraft).toHaveBeenCalledWith("v1.2.3", sha);
+      expect(dependencies.releases.ensureDraft).toHaveBeenCalledWith(config, "1.2.3", sha);
     },
   );
+
+  it("creates a draft for a prerelease preparation branch", async () => {
+    const dependencies = services();
+    const context = merged();
+
+    if (context.event.kind !== "pull-request") {
+      throw new Error("Expected pull request");
+    }
+
+    context.event.branch = "release/prepare-v1.3.0-rc.1";
+
+    await expect(draft(config, context, dependencies)).resolves.toMatchObject({
+      ready: true,
+      version: "1.3.0-rc.1",
+    });
+    expect(dependencies.preparation.verifyMerged).toHaveBeenCalledWith(config, sha, "1.3.0-rc.1");
+    expect(dependencies.releases.ensureDraft).toHaveBeenCalledWith(config, "1.3.0-rc.1", sha);
+  });
 
   it("does not create a draft when merge validation fails", async () => {
     const dependencies = services();

@@ -16,6 +16,8 @@ inputs:
     default: .github/easy-release.json
   release-type:
     description: Version bump (major, minor, or patch) for prepare.
+  prerelease:
+    description: Prerelease identifier for prepare, such as beta. Creates X.Y.Z-<id>.<n> numbered from existing tags. Omit for a stable release.
   release-id:
     description: Release ID from draft. For publish, provide release-id, tag, and commit together or omit all three to publish from a merged PR.
   tag:
@@ -29,6 +31,8 @@ outputs:
     description: Release tag.
   commit:
     description: Preparation commit in prepare; release commit in draft and publish.
+  prerelease:
+    description: Whether the release is a prerelease.
   pull-request-number:
     description: Preparation PR number.
   pull-request-url:

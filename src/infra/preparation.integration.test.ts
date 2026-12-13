@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { configSchema } from "../services/config";
 import { PackageService } from "../services/packages";
 import { PreparationService } from "../services/preparation";
-import type { ReleaseType } from "../utils/version";
 
 import { FileSystemPackages } from "./package-files";
 import { GitWorkspace } from "./workspace";
@@ -61,16 +60,12 @@ describe("preparation with a Git checkout", () => {
     };
   }
 
-  it.each([
-    { type: "patch", version: "0.0.1" },
-    { type: "minor", version: "0.1.0" },
-    { type: "major", version: "1.0.0" },
-  ] satisfies Array<{ type: ReleaseType; version: string }>)(
-    "prepares the first $type release from version 0.0.0",
-    async ({ type, version }) => {
+  it.each(["0.0.1", "0.1.0", "1.0.0", "1.0.0-beta.0"])(
+    "prepares version %s from version 0.0.0",
+    async (version) => {
       const { commit, preparation } = await fixture("0.0.0");
 
-      const plan = await preparation.plan(config, commit, "0.0.0", type);
+      const plan = await preparation.plan(config, commit, "0.0.0", version);
       const changes = await preparation.apply(config, plan);
 
       expect(plan.tag).toBe(`v${version}`);
@@ -86,7 +81,7 @@ describe("preparation with a Git checkout", () => {
 
   it("accepts a first release whose package already has the target version", async () => {
     const { commit, preparation } = await fixture("0.1.0");
-    const plan = await preparation.plan(config, commit, "0.0.0", "minor");
+    const plan = await preparation.plan(config, commit, "0.0.0", "0.1.0");
 
     await expect(preparation.apply(config, plan)).resolves.toEqual([]);
   });
@@ -95,7 +90,7 @@ describe("preparation with a Git checkout", () => {
     const { commit, preparation } = await fixture("0.1.0");
     const emptyConfig = { ...config, packageFiles: [] };
 
-    const plan = await preparation.plan(emptyConfig, commit, "0.0.0", "minor");
+    const plan = await preparation.plan(emptyConfig, commit, "0.0.0", "0.1.0");
 
     await expect(preparation.apply(emptyConfig, plan)).resolves.toEqual([]);
   });

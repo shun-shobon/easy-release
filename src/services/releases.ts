@@ -1,8 +1,14 @@
-import { latestVersion, versionTags } from "../utils/version";
+import {
+  isPrerelease,
+  nextVersion,
+  previousReleaseTag,
+  type ReleaseType,
+  versionTags,
+} from "../utils/version";
 
 import type { Config } from "./config";
 import type { FileChange, Release, ReleaseRepository } from "./definitions";
-import { parseManagedBranch, preparationMessage } from "./release-names";
+import { parseManagedBranch, preparationMessage, releaseNames } from "./release-names";
 
 export type PublishInput = {
   releaseId: number;
@@ -22,14 +28,20 @@ export type PreparationInput = {
 };
 
 function result(release: Release, tag: string, commit: string) {
-  return { releaseId: release.id, releaseUrl: release.url, tag, commit };
+  return {
+    releaseId: release.id,
+    releaseUrl: release.url,
+    tag,
+    commit,
+    prerelease: release.prerelease,
+  };
 }
 
 export class ReleaseService {
   constructor(private readonly repository: ReleaseRepository) {}
 
-  async currentVersion(tagPrefix: string): Promise<string> {
-    return latestVersion(await this.repository.listTags(), tagPrefix);
+  async nextVersion(tagPrefix: string, type: ReleaseType, prerelease: string | undefined) {
+    return nextVersion(await this.repository.listTags(), tagPrefix, type, prerelease);
   }
 
   private async tagCommit(tag: string): Promise<string | undefined> {
@@ -104,6 +116,7 @@ export class ReleaseService {
 
     return {
       version: input.version,
+      prerelease: isPrerelease(input.version),
       tag,
       commit,
       pullRequestNumber: pull.number,
@@ -111,7 +124,8 @@ export class ReleaseService {
     };
   }
 
-  async ensureDraft(tag: string, commit: string) {
+  async ensureDraft(config: Config, version: string, commit: string) {
+    const { tag } = releaseNames(config, version);
     const releases = await this.repository.listReleases();
     const existing = releases.find((release) => release.tag === tag);
 
@@ -133,7 +147,17 @@ export class ReleaseService {
       await this.repository.createTag(tag, commit);
     }
 
-    const release = existing ?? (await this.repository.createDraft(tag, commit));
+    if (existing) {
+      return result(existing, tag, commit);
+    }
+
+    const tags = await this.repository.listTags();
+    const release = await this.repository.createDraft({
+      tag,
+      commit,
+      prerelease: isPrerelease(version),
+      previousTag: previousReleaseTag(tags, config.tagPrefix, version),
+    });
 
     return result(release, tag, commit);
   }
@@ -160,7 +184,7 @@ export class ReleaseService {
       throw new Error("Asset uploads are incomplete.");
     }
 
-    const published = await this.repository.publishRelease(input.releaseId);
+    const published = await this.repository.publishRelease(input.releaseId, !release.prerelease);
 
     for (const tag of tags) {
       if (await this.repository.getTag(tag)) {

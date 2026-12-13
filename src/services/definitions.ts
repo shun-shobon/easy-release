@@ -21,10 +21,24 @@ export interface Workspace {
 
 export type GitReference = { type: "commit" | "tag"; sha: string };
 export type PullRequest = { number: number; branch: string; repository: string | null };
-export type Release = { id: number; tag: string; commit: string; draft: boolean; url: string };
+export type Release = {
+  id: number;
+  tag: string;
+  commit: string;
+  draft: boolean;
+  prerelease: boolean;
+  url: string;
+};
 export type ReleaseAsset = { state: string };
 export type NewPullRequest = { base: string; branch: string; title: string; body: string };
 export type NewCommit = { parent: string; message: string; changes: FileChange[] };
+export type NewDraft = {
+  tag: string;
+  commit: string;
+  prerelease: boolean;
+  // GitHub chooses the starting point of generated notes when undefined.
+  previousTag: string | undefined;
+};
 
 export interface ReleaseRepository {
   listTags(): Promise<string[]>;
@@ -42,9 +56,9 @@ export interface ReleaseRepository {
   getRelease(id: number): Promise<Release>;
   createTag(tag: string, commit: string): Promise<void>;
   updateTag(tag: string, commit: string): Promise<void>;
-  createDraft(tag: string, commit: string): Promise<Release>;
+  createDraft(input: NewDraft): Promise<Release>;
   listAssets(releaseId: number): Promise<ReleaseAsset[]>;
-  publishRelease(id: number): Promise<Release>;
+  publishRelease(id: number, latest: boolean): Promise<Release>;
 }
 
 export type ReleaseEvent =

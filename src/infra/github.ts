@@ -4,6 +4,7 @@ import type {
   FileMode,
   GitReference,
   NewCommit,
+  NewDraft,
   NewPullRequest,
   ReleaseRepository,
 } from "../services/definitions";
@@ -17,6 +18,7 @@ function toRelease(release: GitHubRelease) {
     tag: release.tag_name,
     commit: release.target_commitish,
     draft: release.draft,
+    prerelease: release.prerelease,
     url: release.html_url,
   };
 }
@@ -240,14 +242,27 @@ export class GitHub implements ReleaseRepository {
     });
   }
 
-  async createDraft(tag: string, commit: string) {
+  async createDraft(draft: NewDraft) {
+    const target = { ...this.repository, tag_name: draft.tag, target_commitish: draft.commit };
+    let notes: { generate_release_notes: true } | { body: string };
+
+    if (draft.previousTag === undefined) {
+      notes = { generate_release_notes: true };
+    } else {
+      // createRelease cannot set the previous tag for generated notes.
+      const { data } = await this.octokit.rest.repos.generateReleaseNotes({
+        ...target,
+        previous_tag_name: draft.previousTag,
+      });
+      notes = { body: data.body };
+    }
+
     const { data } = await this.octokit.rest.repos.createRelease({
-      ...this.repository,
-      tag_name: tag,
-      target_commitish: commit,
-      name: tag,
+      ...target,
+      name: draft.tag,
       draft: true,
-      generate_release_notes: true,
+      prerelease: draft.prerelease,
+      ...notes,
     });
 
     return toRelease(data);
@@ -270,12 +285,12 @@ export class GitHub implements ReleaseRepository {
     );
   }
 
-  async publishRelease(id: number) {
+  async publishRelease(id: number, latest: boolean) {
     const { data } = await this.octokit.rest.repos.updateRelease({
       ...this.repository,
       release_id: id,
       draft: false,
-      make_latest: "true",
+      make_latest: latest ? "true" : "false",
     });
 
     return toRelease(data);

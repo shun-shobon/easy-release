@@ -1,5 +1,7 @@
+import * as v from "valibot";
 import { describe, expect, it, vi } from "vitest";
 
+import { configSchema } from "./config";
 import type { ReleaseRepository } from "./definitions";
 import { ReleaseService } from "./releases";
 
@@ -9,8 +11,10 @@ const release = {
   tag: "v1.2.3",
   commit: sha,
   draft: true,
+  prerelease: false,
   url: "https://github.com/o/r/releases/9",
 };
+const config = v.parse(configSchema, { packageFiles: [] });
 
 function repository() {
   return {
@@ -49,6 +53,29 @@ describe("ReleaseService", () => {
     expect(repo.listAssets.mock.invocationCallOrder[0]).toBeLessThan(
       repo.publishRelease.mock.invocationCallOrder[0] ?? 0,
     );
+    expect(repo.publishRelease).toHaveBeenCalledWith(9, true);
+    expect(repo.getTag).toHaveBeenCalledTimes(1);
+    expect(repo.createTag).not.toHaveBeenCalled();
+    expect(repo.updateTag).not.toHaveBeenCalled();
+  });
+
+  it("publishes a prerelease without marking it latest or moving version tags", async () => {
+    const repo = repository();
+    const prerelease = { ...release, tag: "v1.3.0-rc.0", prerelease: true };
+    repo.getRelease.mockResolvedValue(prerelease);
+    repo.getTag.mockResolvedValue({ type: "commit", sha });
+    repo.listAssets.mockResolvedValue([]);
+    repo.publishRelease.mockResolvedValue({ ...prerelease, draft: false });
+
+    await expect(
+      new ReleaseService(repo).publish({
+        releaseId: 9,
+        tag: prerelease.tag,
+        commit: sha,
+        versionTags: { prefix: "v" },
+      }),
+    ).resolves.toMatchObject({ prerelease: true });
+    expect(repo.publishRelease).toHaveBeenCalledWith(9, false);
     expect(repo.getTag).toHaveBeenCalledTimes(1);
     expect(repo.createTag).not.toHaveBeenCalled();
     expect(repo.updateTag).not.toHaveBeenCalled();
@@ -97,7 +124,7 @@ describe("ReleaseService", () => {
     await expect(
       new ReleaseService(repo).publish({
         releaseId: 9,
-        tag: "v1.2.3-rc.1",
+        tag: "v1.2.3-rc",
         commit: sha,
         versionTags: { prefix: "v" },
       }),
@@ -175,10 +202,43 @@ describe("ReleaseService", () => {
     repo.getTag.mockResolvedValue({ type: "tag", sha: "b".repeat(40) });
     repo.getAnnotatedTag.mockResolvedValue({ type: "commit", sha });
 
-    await expect(new ReleaseService(repo).ensureDraft(release.tag, sha)).resolves.toMatchObject({
-      releaseId: 9,
-    });
+    await expect(new ReleaseService(repo).ensureDraft(config, "1.2.3", sha)).resolves.toMatchObject(
+      { releaseId: 9 },
+    );
     expect(repo.createTag).not.toHaveBeenCalled();
     expect(repo.createDraft).not.toHaveBeenCalled();
+    expect(repo.listTags).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { version: "1.3.0", prerelease: false, previousTag: "v1.2.3" },
+    { version: "1.3.0-beta.1", prerelease: true, previousTag: "v1.3.0-beta.0" },
+    { version: "1.2.3", prerelease: false, previousTag: undefined },
+  ])(
+    "creates a draft for $version compared with $previousTag",
+    async ({ version, prerelease, previousTag }) => {
+      const repo = repository();
+      const tag = `v${version}`;
+      repo.listReleases.mockResolvedValue([]);
+      repo.getTag.mockResolvedValue(undefined);
+      repo.listTags.mockResolvedValue(["v1.2.3", "v1.3.0-beta.0", "v1.3.0-rc.0", tag]);
+      repo.createDraft.mockResolvedValue({ ...release, tag, prerelease });
+
+      await expect(
+        new ReleaseService(repo).ensureDraft(config, version, sha),
+      ).resolves.toMatchObject({ tag, prerelease });
+      expect(repo.createTag).toHaveBeenCalledWith(tag, sha);
+      expect(repo.createDraft).toHaveBeenCalledWith({ tag, commit: sha, prerelease, previousTag });
+    },
+  );
+
+  it("computes the next version from all tags", async () => {
+    const repo = repository();
+    repo.listTags.mockResolvedValue(["v1.2.3", "v1.3.0-beta.0"]);
+
+    await expect(new ReleaseService(repo).nextVersion("v", "minor", "beta")).resolves.toEqual({
+      previousVersion: "1.3.0-beta.0",
+      version: "1.3.0-beta.1",
+    });
   });
 });
