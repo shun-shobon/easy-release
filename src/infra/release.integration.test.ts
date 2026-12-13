@@ -47,12 +47,19 @@ function services(root: string, github: GitHub) {
   };
 }
 
-function prepare(config: Config, context: FixtureContext, github: GitHub, type: ReleaseType) {
+function prepare(
+  config: Config,
+  context: FixtureContext,
+  github: GitHub,
+  type: ReleaseType,
+  prerelease?: string,
+) {
   return executePrepare(
     config,
     { ...context, event: parseReleaseEvent(context.eventName, context.event) },
     services(context.root, github),
     type,
+    prerelease,
   );
 }
 
@@ -86,6 +93,7 @@ const release = {
   tag_name: "v1.2.3",
   target_commitish: sha,
   draft: true,
+  prerelease: false,
   html_url: "https://github.com/o/r/releases/9",
 };
 
@@ -574,8 +582,119 @@ describe("prepare and draft lifecycle", () => {
       target_commitish: sha,
       name: "v1.2.3",
       draft: true,
+      prerelease: false,
       generate_release_notes: true,
     });
+  });
+
+  it("prepares a numbered prerelease and replaces earlier preparation PRs", async () => {
+    const pulls = [
+      { number: 1, head: { ref: "release/prepare-v1.3.0-beta.0", repo: { full_name: "o/r" } } },
+    ];
+    const { github, calls } = client(
+      [
+        reference,
+        missing(),
+        pulls,
+        missing(),
+        { tree: { sha } },
+        { sha },
+        { sha },
+        { sha },
+        { state: "closed" },
+        reference,
+        new Response(null, { status: 204 }),
+        reference,
+        { number: 10, html_url: "https://github.com/o/r/pull/10" },
+      ],
+      ["v1.2.3", "v1.3.0-beta.0"],
+    );
+
+    await expect(
+      prepare({ ...config, updateCommand: "update" }, context(), github, "minor", "beta"),
+    ).resolves.toMatchObject({ version: "1.3.0-beta.1", tag: "v1.3.0-beta.1", prerelease: true });
+
+    expect(JSON.parse(await readFile(join(root, "package.json"), "utf8"))).toEqual({
+      version: "1.3.0-beta.1",
+    });
+    expect(runUpdateCommand).toHaveBeenCalledWith("update", "1.3.0-beta.0", "1.3.0-beta.1");
+    expect(calls.filter((call) => call.method === "PATCH" || call.method === "DELETE")).toEqual([
+      {
+        method: "PATCH",
+        path: "https://api.github.com/repos/o/r/pulls/1",
+        body: { state: "closed" },
+      },
+      {
+        method: "DELETE",
+        path: "https://api.github.com/repos/o/r/git/refs/heads/release/prepare-v1.3.0-beta.0",
+        body: undefined,
+      },
+    ]);
+    expect(calls.at(-1)?.body).toMatchObject({ head: "release/prepare-v1.3.0-beta.1" });
+  });
+
+  it("publishes a prerelease without marking it latest or moving version tags", async () => {
+    await writeFile(join(root, "package.json"), '{"version":"1.3.0-beta.1"}\n');
+    const prerelease = { ...release, tag_name: "v1.3.0-beta.1", prerelease: true };
+    const event = merged();
+    event.event.pull_request.head.ref = "release/prepare-v1.3.0-beta.1";
+    const { github, calls } = client(
+      [
+        [],
+        missing(),
+        reference,
+        { name: "v1.3.0-beta.1", body: "notes" },
+        prerelease,
+        prerelease,
+        reference,
+        [],
+        { ...prerelease, draft: false },
+      ],
+      ["v1.2.3", "v1.3.0-beta.0", "v1.3.0-beta.1"],
+    );
+
+    await expect(
+      publishMerged({ ...config, updateVersionTags: true }, event, github),
+    ).resolves.toMatchObject({
+      ready: true,
+      version: "1.3.0-beta.1",
+      tag: "v1.3.0-beta.1",
+      prerelease: true,
+    });
+
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([
+      {
+        method: "POST",
+        path: "https://api.github.com/repos/o/r/git/refs",
+        body: { ref: "refs/tags/v1.3.0-beta.1", sha },
+      },
+      {
+        method: "POST",
+        path: "https://api.github.com/repos/o/r/releases/generate-notes",
+        body: {
+          tag_name: "v1.3.0-beta.1",
+          target_commitish: sha,
+          previous_tag_name: "v1.3.0-beta.0",
+        },
+      },
+      {
+        method: "POST",
+        path: "https://api.github.com/repos/o/r/releases",
+        body: {
+          tag_name: "v1.3.0-beta.1",
+          target_commitish: sha,
+          name: "v1.3.0-beta.1",
+          draft: true,
+          prerelease: true,
+          body: "notes",
+        },
+      },
+      {
+        method: "PATCH",
+        path: "https://api.github.com/repos/o/r/releases/9",
+        body: { draft: false, make_latest: "false" },
+      },
+    ]);
   });
 
   it("reuses a draft for the same commit without changing its notes", async () => {

@@ -18,9 +18,17 @@ describe("JSON package format", () => {
     );
   });
 
-  it.each(['{"version":null}', '{"version":"v1.2.3"}', "[]", "{"])("rejects %s", (source) => {
-    expect(() => json.versions(source)).toThrow();
+  it("reads and writes prerelease versions", () => {
+    expect(json.versions('{"version":"1.3.0-beta.0"}')).toEqual(["1.3.0-beta.0"]);
+    expect(json.update('{"version":"1.3.0-beta.0"}', "1.3.0")).toBe('{"version":"1.3.0"}');
   });
+
+  it.each(['{"version":null}', '{"version":"v1.2.3"}', '{"version":"1.2.3-beta"}', "[]", "{"])(
+    "rejects %s",
+    (source) => {
+      expect(() => json.versions(source)).toThrow();
+    },
+  );
 });
 
 describe("Cargo package format", () => {
@@ -83,6 +91,13 @@ describe("Cargo package format", () => {
     expect(cargo.update(source, "1.0.1")).toBe(source.replace('"1.0.0"', '"1.0.1"'));
   });
 
+  it("reads and writes prerelease versions", () => {
+    const source = '[package]\nversion = "1.3.0-rc.1"\n';
+
+    expect(cargo.versions(source)).toEqual(["1.3.0-rc.1"]);
+    expect(cargo.update(source, "1.3.0")).toBe('[package]\nversion = "1.3.0"\n');
+  });
+
   it("leaves an inherited workspace version as is", () => {
     const source = '[package]\nname = "app"\nversion.workspace = true\n';
 
@@ -93,7 +108,7 @@ describe("Cargo package format", () => {
   it.each([
     { name: "a manifest without a version", source: '[package]\nname = "app"\n' },
     { name: "a virtual manifest without a version", source: '[workspace]\nmembers = ["a"]\n' },
-    { name: "a prerelease version", source: '[package]\nversion = "1.0.0-alpha"\n' },
+    { name: "an unnumbered prerelease", source: '[package]\nversion = "1.0.0-alpha"\n' },
     { name: "a non-string version", source: "[package]\nversion = 1\n" },
     {
       name: "an inherited workspace.package version",

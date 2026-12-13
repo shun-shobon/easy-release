@@ -8,7 +8,7 @@ export type PrepareServices = {
   preparation: Pick<PreparationService, "plan" | "apply">;
   releases: Pick<
     ReleaseService,
-    "assertBaseCommit" | "currentVersion" | "assertTagAvailable" | "createPreparation"
+    "assertBaseCommit" | "nextVersion" | "assertTagAvailable" | "createPreparation"
   >;
 };
 
@@ -17,6 +17,7 @@ export async function prepare(
   context: ReleaseContext,
   services: PrepareServices,
   type: ReleaseType,
+  prerelease?: string,
 ) {
   if (context.event.kind !== "dispatch" || context.ref !== `refs/heads/${context.defaultBranch}`) {
     throw new Error(`Run prepare with workflow_dispatch on ${context.defaultBranch}.`);
@@ -24,8 +25,12 @@ export async function prepare(
 
   await services.releases.assertBaseCommit(context.defaultBranch, context.sha);
 
-  const previousVersion = await services.releases.currentVersion(config.tagPrefix);
-  const plan = await services.preparation.plan(config, context.sha, previousVersion, type);
+  const { previousVersion, version } = await services.releases.nextVersion(
+    config.tagPrefix,
+    type,
+    prerelease,
+  );
+  const plan = await services.preparation.plan(config, context.sha, previousVersion, version);
   await services.releases.assertTagAvailable(plan.tag);
   const changes = await services.preparation.apply(config, plan);
 

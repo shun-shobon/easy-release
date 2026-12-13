@@ -14,20 +14,20 @@
 ## モジュールの役割
 
 - `index.ts`: 入力・環境変数・設定ファイルを検証し、具象実装を組み立てます。`release-id`・`tag`・`commit` が指定された publish では `ReleaseService.publish` を直接呼び出し、それ以外は各 usecase に処理を委ねます。
-- `usecases/prepare.ts`: ベースコミットとタグからバージョンを確定し、`PreparationService.plan` で checkout と ref 名を検証します。タグが未使用であることを確認してから `PreparationService.apply` でファイルを書き換えるため、ファイル変更は検証がすべて通った後にのみ発生します。
+- `usecases/prepare.ts`: ベースコミットとタグから次のバージョンと直前のリリースを確定し、`PreparationService.plan` で checkout と ref 名を検証します。タグが未使用であることを確認してから `PreparationService.apply` でファイルを書き換えるため、ファイル変更は検証がすべて通った後にのみ発生します。
 - `usecases/draft.ts`: PR イベントと準備ブランチ名からリリース対象かを判定し、ブランチ名から取得したバージョンでマージ結果を検証してドラフトを作成します。
 - `usecases/publish.ts`: draft の判定・検証・ドラフト作成を再利用し、その結果をもとに公開処理へ進みます。
 - `services/release-names.ts`: タグ名・準備ブランチ名・準備コミットメッセージの生成と、準備ブランチ名からのバージョン抽出を一元化します。準備コミットメッセージは、既存ブランチが前回の準備コミットであるかの識別にも使用します。
 - `services/preparation.ts`: checkout 済みの作業ツリーに対する準備処理（バージョン算出と ref 検証、ファイル更新・更新コマンド実行・変更収集）と、マージ時点のパッケージ検証を担います。
 - `services/packages.ts`: 対象ファイルのバージョンを検証し、全ファイルの書き換え内容を確定してから共通バージョンを書き込みます。ファイルの検索・読み書きは `PackageFileStore` を通じて行います。
 - `services/package-formats.ts`: ファイル名から JSON / Cargo マニフェストの形式を選び、形式ごとのバージョン読み取りと書き換えを実装します。Cargo マニフェストは `toml-eslint-parser` で位置情報付きの AST に変換し、キーパスで特定した `version` の値ノードの範囲だけを置換します。
-- `services/releases.ts`: タグ一覧から現在のバージョンを決定し、PR・タグ・リリースの状態判定と作成・公開を行います。メジャー・マイナータグの更新では、既存タグは `ReleaseRepository.updateTag`（`rest.git.updateRef` を `force: true` で呼び出し）、未作成のタグは `createTag` を使用します。
-- `infra/github.ts`: Octokit の API 別メソッドを呼び出し、レスポンスをドメイン契約型へ変換します。
+- `services/releases.ts`: タグ一覧から次のバージョンを決定し、PR・タグ・リリースの状態判定と作成・公開を行います。ドラフトを新規作成するときだけタグ一覧を取得し直し、直前のリリースのタグをリリースノートの比較元として渡します。メジャー・マイナータグの更新では、既存タグは `ReleaseRepository.updateTag`（`rest.git.updateRef` を `force: true` で呼び出し）、未作成のタグは `createTag` を使用します。
+- `infra/github.ts`: Octokit の API 別メソッドを呼び出し、レスポンスをドメイン契約型へ変換します。`rest.repos.createRelease` はリリースノートの比較元を指定できないため、比較元があるドラフトは `rest.repos.generateReleaseNotes` で生成した本文を使って作成します。
 - `infra/workspace.ts`: `GitWorkspace` が Git コマンドと Bash による更新コマンドの実行を実装します。変更差分は `git diff --cached --raw` の 1 回の呼び出しから旧・新ファイルモードとステータスを取得し、`FileChange` に変換します。
 - `infra/package-files.ts`: パッケージファイルの glob 展開とパス制約の検証、読み書きを実装します。
 - `infra/action-input.ts`: publish モードの 3 つの入力（`release-id`、`tag`、`commit`）が「すべて省略」か「すべて指定」のいずれかであることを検証します。
 - `infra/action-event.ts`: イベント JSON をユースケースで扱う `ReleaseEvent` 型に変換します。
-- `utils/version.ts`: `semver` をラップし、安定版 `X.Y.Z` のみを受け付ける制約を適用します。
+- `utils/version.ts`: `semver` をラップし、安定版 `X.Y.Z` と `X.Y.Z-<識別子>.<番号>` のみを受け付ける制約を適用します。タグ一覧からの次のバージョン（プレリリース番号の採番を含む）と直前のリリースの算出もここで行います。
 - `utils/schema.ts`: 複数レイヤーで共有する Valibot スキーマを定義します。
 
 ## 境界と検証

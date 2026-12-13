@@ -1,4 +1,4 @@
-import { isStableVersion } from "../utils/version";
+import { isReleaseVersion } from "../utils/version";
 
 import type { Config } from "./config";
 
@@ -19,7 +19,7 @@ export function parseManagedBranch(config: NamingConfig, branch: string): string
 
   const version = branch.slice(prefix.length);
 
-  return isStableVersion(version) ? version : undefined;
+  return isReleaseVersion(version) ? version : undefined;
 }
 
 export function preparationMessage(tag: string): string {

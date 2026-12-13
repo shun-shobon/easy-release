@@ -1,7 +1,7 @@
 import { type AST, getStaticTOMLValue, parseTOML } from "toml-eslint-parser";
 import * as v from "valibot";
 
-import { assertStableVersion } from "../utils/version";
+import { assertReleaseVersion } from "../utils/version";
 
 export type PackageFormat = {
   versions(source: string): string[];
@@ -11,9 +11,9 @@ export type PackageFormat = {
 const recordSchema = v.record(v.string(), v.unknown());
 const inheritedVersionSchema = v.strictObject({ workspace: v.literal(true) });
 
-function stableVersion(value: unknown): string {
+function releaseVersion(value: unknown): string {
   const version = v.parse(v.string(), value);
-  assertStableVersion(version);
+  assertReleaseVersion(version);
 
   return version;
 }
@@ -22,7 +22,7 @@ const jsonFormat: PackageFormat = {
   versions(source) {
     const data = v.parse(recordSchema, JSON.parse(source));
 
-    return [stableVersion(data["version"])];
+    return [releaseVersion(data["version"])];
   },
 
   update(source, version) {
@@ -123,7 +123,7 @@ function versionNodes(source: string): AST.TOMLStringValue[] {
 
 const cargoFormat: PackageFormat = {
   versions(source) {
-    return versionNodes(source).map((node) => stableVersion(node.value));
+    return versionNodes(source).map((node) => releaseVersion(node.value));
   },
 
   update(source, version) {

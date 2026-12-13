@@ -23717,6 +23717,7 @@ function toRelease(release) {
 		tag: release.tag_name,
 		commit: release.target_commitish,
 		draft: release.draft,
+		prerelease: release.prerelease,
 		url: release.html_url
 	};
 }
@@ -23910,14 +23911,27 @@ var GitHub = class {
 			sha: commit
 		});
 	}
-	async createDraft(tag, commit) {
-		const { data } = await this.octokit.rest.repos.createRelease({
+	async createDraft(draft) {
+		const target = {
 			...this.repository,
-			tag_name: tag,
-			target_commitish: commit,
-			name: tag,
+			tag_name: draft.tag,
+			target_commitish: draft.commit
+		};
+		let notes;
+		if (draft.previousTag === void 0) notes = { generate_release_notes: true };
+		else {
+			const { data } = await this.octokit.rest.repos.generateReleaseNotes({
+				...target,
+				previous_tag_name: draft.previousTag
+			});
+			notes = { body: data.body };
+		}
+		const { data } = await this.octokit.rest.repos.createRelease({
+			...target,
+			name: draft.tag,
 			draft: true,
-			generate_release_notes: true
+			prerelease: draft.prerelease,
+			...notes
 		});
 		return toRelease(data);
 	}
@@ -23936,12 +23950,12 @@ var GitHub = class {
 			per_page: 100
 		}, ({ data }) => data.map((asset) => ({ state: asset.state })));
 	}
-	async publishRelease(id) {
+	async publishRelease(id, latest) {
 		const { data } = await this.octokit.rest.repos.updateRelease({
 			...this.repository,
 			release_id: id,
 			draft: false,
-			make_latest: "true"
+			make_latest: latest ? "true" : "false"
 		});
 		return toRelease(data);
 	}
@@ -28123,46 +28137,90 @@ var import_semver = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
 		rcompareIdentifiers: identifiers.rcompareIdentifiers
 	};
 })))();
+function parseCanonical(version) {
+	const parsed = (0, import_semver.parse)(version);
+	if (parsed === null || parsed.version !== version || parsed.build.length > 0) return;
+	return parsed;
+}
+function isStableVersion(version) {
+	return parseCanonical(version)?.prerelease.length === 0;
+}
+function isReleaseVersion(version) {
+	const parsed = parseCanonical(version);
+	if (parsed === void 0) return false;
+	if (parsed.prerelease.length === 0) return true;
+	const [id, number, ...rest] = parsed.prerelease;
+	return typeof id === "string" && typeof number === "number" && rest.length === 0;
+}
+function assertReleaseVersion(version) {
+	if (!isReleaseVersion(version)) throw new Error(`Invalid version; expected X.Y.Z or X.Y.Z-<id>.<n> with safe integers: ${version}`);
+}
+function isPrerelease(version) {
+	assertReleaseVersion(version);
+	return !isStableVersion(version);
+}
 function versionTags(tag, prefix) {
 	if (!tag.startsWith(prefix)) throw new Error("The release tag does not match the tag prefix.");
 	const version = tag.slice(prefix.length);
-	assertStableVersion(version);
+	if (isPrerelease(version)) return [];
 	return [`${prefix}${(0, import_semver.major)(version)}`, `${prefix}${(0, import_semver.major)(version)}.${(0, import_semver.minor)(version)}`];
 }
-function isStableVersion(version) {
-	const parsed = (0, import_semver.parse)(version);
-	return parsed !== null && parsed.version === version && parsed.prerelease.length === 0 && parsed.build.length === 0;
-}
-function assertStableVersion(version) {
-	if (!isStableVersion(version)) throw new Error(`Invalid version; expected X.Y.Z with safe integers: ${version}`);
-}
 function bumpVersion(current, type) {
-	assertStableVersion(current);
+	if (!isStableVersion(current)) throw new Error(`Invalid version; expected X.Y.Z with safe integers: ${current}`);
 	const next = (0, import_semver.inc)(current, type);
-	if (next === null) throw new Error(`Cannot increment version: ${current}`);
-	assertStableVersion(next);
+	if (next === null || !isStableVersion(next)) throw new Error(`Cannot increment version: ${current}`);
 	return next;
 }
+function prefixedVersions(tags, prefix) {
+	return tags.filter((tag) => tag.startsWith(prefix)).map((tag) => tag.slice(prefix.length)).filter(isReleaseVersion);
+}
+function highest(versions) {
+	let result;
+	for (const version of versions) if (result === void 0 || (0, import_semver.gt)(version, result)) result = version;
+	return result;
+}
 function latestVersion(tags, prefix) {
-	let latest = "0.0.0";
-	for (const tag of tags) {
-		if (!tag.startsWith(prefix)) continue;
-		const version = tag.slice(prefix.length);
-		if (isStableVersion(version) && (0, import_semver.gt)(version, latest)) latest = version;
+	return highest(prefixedVersions(tags, prefix).filter(isStableVersion)) ?? "0.0.0";
+}
+function precedingVersion(versions, version) {
+	const stable = isStableVersion(version);
+	return highest(versions.filter((candidate) => (0, import_semver.lt)(candidate, version) && (!stable || isStableVersion(candidate))));
+}
+function previousReleaseTag(tags, prefix, version) {
+	const previous = precedingVersion(prefixedVersions(tags, prefix), version);
+	return previous === void 0 ? void 0 : prefix + previous;
+}
+function nextVersion(tags, prefix, type, prerelease) {
+	const versions = prefixedVersions(tags, prefix);
+	const target = bumpVersion(latestVersion(tags, prefix), type);
+	let version = target;
+	if (prerelease !== void 0) {
+		if (!isReleaseVersion(`0.0.0-${prerelease}.0`)) throw new Error(`Invalid prerelease identifier: ${prerelease}`);
+		let number = 0;
+		for (const candidate of versions) {
+			const parsed = (0, import_semver.parse)(candidate);
+			const [id, current] = parsed?.prerelease ?? [];
+			if (parsed?.compareMain(target) === 0 && id === prerelease && typeof current === "number") number = Math.max(number, current + 1);
+		}
+		version = `${target}-${prerelease}.${number}`;
+		assertReleaseVersion(version);
 	}
-	return latest;
+	return {
+		previousVersion: precedingVersion(versions, version) ?? "0.0.0",
+		version
+	};
 }
 // src/services/package-formats.ts
 const recordSchema = /* @__PURE__ */ record(/* @__PURE__ */ string(), /* @__PURE__ */ unknown());
 const inheritedVersionSchema = /* @__PURE__ */ strictObject({ workspace: /* @__PURE__ */ literal(true) });
-function stableVersion(value) {
+function releaseVersion(value) {
 	const version = parse$3(/* @__PURE__ */ string(), value);
-	assertStableVersion(version);
+	assertReleaseVersion(version);
 	return version;
 }
 const jsonFormat = {
 	versions(source) {
-		return [stableVersion(parse$3(recordSchema, JSON.parse(source))["version"])];
+		return [releaseVersion(parse$3(recordSchema, JSON.parse(source))["version"])];
 	},
 	update(source, version) {
 		const data = parse$3(recordSchema, JSON.parse(source));
@@ -28220,7 +28278,7 @@ function versionNodes(source) {
 }
 const cargoFormat = {
 	versions(source) {
-		return versionNodes(source).map((node) => stableVersion(node.value));
+		return versionNodes(source).map((node) => releaseVersion(node.value));
 	},
 	update(source, version) {
 		let updated = source;
@@ -28288,7 +28346,7 @@ function parseManagedBranch(config, branch) {
 	const prefix = config.branchPrefix + config.tagPrefix;
 	if (!branch.startsWith(prefix)) return;
 	const version = branch.slice(prefix.length);
-	return isStableVersion(version) ? version : void 0;
+	return isReleaseVersion(version) ? version : void 0;
 }
 function preparationMessage(tag) {
 	return `chore: bump version to ${tag}\n\nUpdate the selected files to a shared version for release.`;
@@ -28301,9 +28359,8 @@ var PreparationService = class {
 		this.workspace = workspace;
 		this.packages = packages;
 	}
-	async plan(config, commit, previousVersion, type) {
+	async plan(config, commit, previousVersion, version) {
 		await this.workspace.assertCheckout(commit);
-		const version = bumpVersion(previousVersion, type);
 		const { tag, branch } = releaseNames(config, version);
 		await this.workspace.validateRefs([`refs/tags/${tag}`, `refs/heads/${branch}`]);
 		return {
@@ -28331,7 +28388,8 @@ function result(release, tag, commit) {
 		releaseId: release.id,
 		releaseUrl: release.url,
 		tag,
-		commit
+		commit,
+		prerelease: release.prerelease
 	};
 }
 var ReleaseService = class {
@@ -28339,8 +28397,8 @@ var ReleaseService = class {
 	constructor(repository) {
 		this.repository = repository;
 	}
-	async currentVersion(tagPrefix) {
-		return latestVersion(await this.repository.listTags(), tagPrefix);
+	async nextVersion(tagPrefix, type, prerelease) {
+		return nextVersion(await this.repository.listTags(), tagPrefix, type, prerelease);
 	}
 	async tagCommit(tag) {
 		let reference = await this.repository.getTag(tag);
@@ -28381,20 +28439,29 @@ var ReleaseService = class {
 		});
 		return {
 			version: input.version,
+			prerelease: isPrerelease(input.version),
 			tag,
 			commit,
 			pullRequestNumber: pull.number,
 			pullRequestUrl: pull.url
 		};
 	}
-	async ensureDraft(tag, commit) {
+	async ensureDraft(config, version, commit) {
+		const { tag } = releaseNames(config, version);
 		const existing = (await this.repository.listReleases()).find((release) => release.tag === tag);
 		if (existing && !existing.draft) throw new Error(`${tag} is already published.`);
 		if (existing && existing.commit !== commit) throw new Error("The draft release targets a different commit.");
 		const tagged = await this.tagCommit(tag);
 		if (tagged && tagged !== commit) throw new Error("The tag does not point to the merge commit.");
 		if (!tagged) await this.repository.createTag(tag, commit);
-		return result(existing ?? await this.repository.createDraft(tag, commit), tag, commit);
+		if (existing) return result(existing, tag, commit);
+		const tags = await this.repository.listTags();
+		return result(await this.repository.createDraft({
+			tag,
+			commit,
+			prerelease: isPrerelease(version),
+			previousTag: previousReleaseTag(tags, config.tagPrefix, version)
+		}), tag, commit);
 	}
 	async publish(input) {
 		const tags = input.versionTags ? versionTags(input.tag, input.versionTags.prefix) : [];
@@ -28403,7 +28470,7 @@ var ReleaseService = class {
 		if (release.tag !== input.tag) throw new Error("The release tag does not match.");
 		if (release.commit !== input.commit || await this.tagCommit(input.tag) !== input.commit) throw new Error("The release commit does not match.");
 		if ((await this.repository.listAssets(input.releaseId)).some((asset) => asset.state !== "uploaded")) throw new Error("Asset uploads are incomplete.");
-		const published = await this.repository.publishRelease(input.releaseId);
+		const published = await this.repository.publishRelease(input.releaseId, !release.prerelease);
 		for (const tag of tags) if (await this.repository.getTag(tag)) await this.repository.updateTag(tag, input.commit);
 		else await this.repository.createTag(tag, input.commit);
 		return result(published, input.tag, input.commit);
@@ -28420,15 +28487,15 @@ async function draft(config, context, services) {
 	return {
 		ready: true,
 		version,
-		...await services.releases.ensureDraft(releaseNames(config, version).tag, event.mergeCommit)
+		...await services.releases.ensureDraft(config, version, event.mergeCommit)
 	};
 }
 // src/usecases/prepare.ts
-async function prepare(config, context, services, type) {
+async function prepare(config, context, services, type, prerelease) {
 	if (context.event.kind !== "dispatch" || context.ref !== `refs/heads/${context.defaultBranch}`) throw new Error(`Run prepare with workflow_dispatch on ${context.defaultBranch}.`);
 	await services.releases.assertBaseCommit(context.defaultBranch, context.sha);
-	const previousVersion = await services.releases.currentVersion(config.tagPrefix);
-	const plan = await services.preparation.plan(config, context.sha, previousVersion, type);
+	const { previousVersion, version } = await services.releases.nextVersion(config.tagPrefix, type, prerelease);
+	const plan = await services.preparation.plan(config, context.sha, previousVersion, version);
 	await services.releases.assertTagAvailable(plan.tag);
 	const changes = await services.preparation.apply(config, plan);
 	return services.releases.createPreparation({
@@ -28509,12 +28576,15 @@ async function main() {
 			preparation: new PreparationService(new GitWorkspace(root), packages),
 			releases
 		};
-		if (mode === "prepare") outputs = await prepare(config, context, services, parse$3(/* @__PURE__ */ picklist([
-			"major",
-			"minor",
-			"patch"
-		]), getInput("release-type", { required: true })));
-		else if (mode === "draft") outputs = await draft(config, context, services);
+		if (mode === "prepare") {
+			const type = parse$3(/* @__PURE__ */ picklist([
+				"major",
+				"minor",
+				"patch"
+			]), getInput("release-type", { required: true }));
+			const prerelease = getInput("prerelease");
+			outputs = await prepare(config, context, services, type, prerelease === "" ? void 0 : prerelease);
+		} else if (mode === "draft") outputs = await draft(config, context, services);
 		else outputs = await publishMerged(config, context, services);
 	}
 	for (const [name, value] of Object.entries(outputs)) setOutput(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`), value);

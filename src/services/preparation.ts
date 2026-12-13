@@ -1,5 +1,3 @@
-import { bumpVersion, type ReleaseType } from "../utils/version";
-
 import type { Config } from "./config";
 import type { FileChange, Workspace } from "./definitions";
 import type { PackageService } from "./packages";
@@ -22,11 +20,10 @@ export class PreparationService {
     config: Config,
     commit: string,
     previousVersion: string,
-    type: ReleaseType,
+    version: string,
   ): Promise<PreparationPlan> {
     await this.workspace.assertCheckout(commit);
 
-    const version = bumpVersion(previousVersion, type);
     const { tag, branch } = releaseNames(config, version);
     await this.workspace.validateRefs([`refs/tags/${tag}`, `refs/heads/${branch}`]);
 

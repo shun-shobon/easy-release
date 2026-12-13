@@ -29,7 +29,7 @@ Changesets や release-please よりも、さらに手軽にリリースを自�
 | `branchPrefix`      | `release/prepare-` | リリース準備 PR 用ブランチの接頭辞                                                                     |
 | `updateCommand`     | なし               | バージョン更新後に実行する Bash コマンド                                                               |
 
-現在のバージョンは、既存の Git タグの中から最新の安定版セマンティックバージョンを取得して決定します。該当するタグが存在しない場合は `0.0.0` を基準とします。対象のパッケージはすべて同じバージョンに揃えて更新されます。
+現在のバージョンは、既存の Git タグの中から最新の安定版セマンティックバージョンを取得して決定します。該当するタグが存在しない場合は `0.0.0` を基準とします。対象のパッケージはすべて同じバージョンに揃えて更新されます。プレリリースについては「[プレリリース](#プレリリース)」を参照してください。
 
 ファイル名が `Cargo.toml` のファイルは Cargo マニフェストとして扱い、`[package]` と `[workspace.package]` の `version` を更新します。`version.workspace = true` で継承しているクレートはそのまま残ります。`Cargo.lock` やワークスペース内クレート間の依存バージョンは更新しないため、必要に応じて `updateCommand` で更新してください。
 
@@ -40,7 +40,7 @@ Changesets や release-please よりも、さらに手軽にリリースを自�
 }
 ```
 
-最初の例では、`updateCommand` で依存関係をインストールし、`package.json` の `format` スクリプトを実行してフォーマットを整えています。その他の関連ファイルの更新処理もこのコマンドに含めることができます。コマンド実行時には環境変数 `PREVIOUS_VERSION`（更新前バージョン）と `RELEASE_VERSION`（更新後バージョン）が渡されます。必要なツールやランタイムは、Action の実行前にセットアップしてください。
+最初の例では、`updateCommand` で依存関係をインストールし、`package.json` の `format` スクリプトを実行してフォーマットを整えています。その他の関連ファイルの更新処理もこのコマンドに含めることができます。コマンド実行時には環境変数 `PREVIOUS_VERSION`（直前のリリースのバージョン）と `RELEASE_VERSION`（更新後バージョン）が渡されます。必要なツールやランタイムは、Action の実行前にセットアップしてください。
 
 ### 基本のワークフロー
 
@@ -162,6 +162,41 @@ publish:
 
 `release-id`・`tag`・`commit` はすべて省略します。マージされた準備 PR と対象パッケージのバージョンを検証したうえで、タグおよび GitHub Release を作成・公開します。内部的にはドラフトリリースを作成してから公開するため、同じタグ・コミットに対応する既存のドラフトがあれば再利用されます。必要なビルドやテストなどの検証は、publish を実行する前のステップで完了させてください。リリースへのアセット添付が必要な場合は、基本ワークフローを使用してください。
 
+### プレリリース
+
+prepare モードの `prerelease` 入力に識別子を指定すると、`X.Y.Z-<識別子>.<番号>` 形式のプレリリースを準備します。番号は既存のタグから自動で採番します。安定版の最新が `v1.2.3` の場合の例です。
+
+| `release-type` | `prerelease` | 準備されるバージョン |
+| -------------- | ------------ | -------------------- |
+| `minor`        | `beta`       | `1.3.0-beta.0`       |
+| `minor`        | `beta`       | `1.3.0-beta.1`       |
+| `minor`        | `rc`         | `1.3.0-rc.0`         |
+| `minor`        | 省略         | `1.3.0`              |
+
+プレリリースは GitHub Release のプレリリースとして公開され、最新リリース（Latest）には設定されません。`updateVersionTags` が有効でも、メジャー・マイナータグは更新されません。リリースノートは、正式版では直前の正式版から、プレリリースでは直前のタグからの差分で生成されます。npm の dist-tag の切り替えなどには `prerelease` 出力を使用してください。
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: Version bump
+        required: true
+        type: choice
+        options: [patch, minor, major]
+      prerelease:
+        description: Prerelease identifier (e.g. beta). Leave empty for a stable release.
+        required: false
+        type: string
+
+# prepare ジョブ内
+- uses: shun-shobon/easy-release@v0.1.0
+  with:
+    mode: prepare
+    release-type: ${{ inputs.release_type }}
+    prerelease: ${{ inputs.prerelease }}
+```
+
 ### メジャー・マイナータグの更新
 
 設定ファイル `.github/easy-release.json` に `"updateVersionTags": true` を指定すると、リリースの公開成功後にメジャーおよびマイナーのタグ（Floating Tags）を自動で更新します。たとえば `v1.2.3` を公開した場合、`v1` および `v1.2` タグが今回のリリースと同じコミットを指すように移動され、タグが存在しない場合は新規作成されます（既定では無効）。
@@ -185,6 +220,7 @@ publish:
 | `token`        | 共通       | GitHub トークン。既定値は `${{ github.token }}`          |
 | `config`       | 共通       | 設定ファイルのパス。既定値は `.github/easy-release.json` |
 | `release-type` | prepare    | 必須。`major` / `minor` / `patch`                        |
+| `prerelease`   | prepare    | プレリリースの識別子（例: `beta`）。省略時は安定版       |
 | `release-id`   | publish    | 既存ドラフトの公開時に指定する `release-id`              |
 | `tag`          | publish    | 既存ドラフトの公開時に指定する `tag`                     |
 | `commit`       | publish    | 既存ドラフトの公開時に指定する `commit`                  |
@@ -202,6 +238,7 @@ GitHub トークンには `contents: write` 権限が必要です。また、`pr
 | `version`             | prepare / draft / 入力省略時の publish | 更新後のバージョン                                             |
 | `tag`                 | 共通                                   | リリースタグ                                                   |
 | `commit`              | 共通                                   | prepare は準備コミット、draft / publish はリリース対象コミット |
+| `prerelease`          | 共通                                   | プレリリースなら `true`、安定版なら `false`                    |
 | `pull-request-number` | prepare                                | 準備 PR の番号                                                 |
 | `pull-request-url`    | prepare                                | 準備 PR の URL                                                 |
 | `ready`               | draft / 入力省略時の publish           | リリース対象の PR なら `true`、対象外の PR なら `false`        |

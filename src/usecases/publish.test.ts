@@ -11,7 +11,7 @@ import { publishMerged } from "./publish";
 const config = v.parse(configSchema, { packageFiles: ["package.json"] });
 const sha = "a".repeat(40);
 const input = { releaseId: 9, tag: "v1.2.3", commit: sha };
-const result = { ...input, releaseUrl: "https://github.com/o/r/releases/9" };
+const result = { ...input, releaseUrl: "https://github.com/o/r/releases/9", prerelease: false };
 const event: Extract<ReleaseEvent, { kind: "pull-request" }> = {
   kind: "pull-request",
   action: "closed",
@@ -73,7 +73,7 @@ describe("publishMerged", () => {
       ...result,
     });
     expect(dependencies.preparation.verifyMerged).toHaveBeenCalledWith(config, sha, "1.2.3");
-    expect(dependencies.releases.ensureDraft).toHaveBeenCalledWith(input.tag, sha);
+    expect(dependencies.releases.ensureDraft).toHaveBeenCalledWith(config, "1.2.3", sha);
     expect(dependencies.releases.publish).toHaveBeenCalledWith(input);
     expect(dependencies.preparation.verifyMerged.mock.invocationCallOrder[0]).toBeLessThan(
       dependencies.releases.ensureDraft.mock.invocationCallOrder[0] ?? 0,

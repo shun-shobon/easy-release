@@ -8,6 +8,7 @@ const release = {
   tag_name: "v1.2.3",
   target_commitish: sha,
   draft: true,
+  prerelease: false,
   html_url: "https://github.com/owner/repo/releases/1",
 };
 const reference = { object: { type: "commit", sha } };
@@ -124,11 +125,14 @@ describe("GitHub", () => {
       fetcher,
     );
 
-    await expect(github.createDraft("v1.2.3", sha)).resolves.toEqual({
+    await expect(
+      github.createDraft({ tag: "v1.2.3", commit: sha, prerelease: false, previousTag: undefined }),
+    ).resolves.toEqual({
       id: 1,
       tag: "v1.2.3",
       commit: sha,
       draft: true,
+      prerelease: false,
       url: release.html_url,
     });
 
@@ -141,6 +145,7 @@ describe("GitHub", () => {
         target_commitish: sha,
         name: "v1.2.3",
         draft: true,
+        prerelease: false,
         generate_release_notes: true,
       }),
       signal: expect.any(AbortSignal),
@@ -150,6 +155,70 @@ describe("GitHub", () => {
     expect(headers.get("authorization")).toBe("token secret");
     expect(headers.get("x-github-api-version")).toBe("2026-03-10");
     expect(headers.get("user-agent")).toContain("octokit.js/");
+  });
+
+  it("creates a prerelease draft with notes generated from the previous tag", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ name: "ignored", body: "notes" }))
+      .mockResolvedValueOnce(Response.json({ ...release, prerelease: true }));
+
+    await expect(
+      client(fetcher).createDraft({
+        tag: "v1.3.0-rc.1",
+        commit: sha,
+        prerelease: true,
+        previousTag: "v1.3.0-rc.0",
+      }),
+    ).resolves.toMatchObject({ prerelease: true });
+
+    const [notes, create] = fetcher.mock.calls;
+    expect(notes?.[0]).toBe("https://api.github.com/repos/owner/repo/releases/generate-notes");
+    expect(notes?.[1]?.body).toBe(
+      JSON.stringify({
+        tag_name: "v1.3.0-rc.1",
+        target_commitish: sha,
+        previous_tag_name: "v1.3.0-rc.0",
+      }),
+    );
+    expect(create?.[0]).toBe("https://api.github.com/repos/owner/repo/releases");
+    expect(create?.[1]?.body).toBe(
+      JSON.stringify({
+        tag_name: "v1.3.0-rc.1",
+        target_commitish: sha,
+        name: "v1.3.0-rc.1",
+        draft: true,
+        prerelease: true,
+        body: "notes",
+      }),
+    );
+  });
+
+  it("does not create a draft when generating notes fails", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("", { status: 404 }));
+
+    await expect(
+      client(fetcher).createDraft({
+        tag: "v1.3.0",
+        commit: sha,
+        prerelease: false,
+        previousTag: "v1.2.3",
+      }),
+    ).rejects.toThrow("HTTP 404");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [true, "true"],
+    [false, "false"],
+  ])("publishes with latest %s", async (latest, makeLatest) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(release));
+
+    await client(fetcher).publishRelease(1, latest);
+
+    expect(fetcher.mock.calls[0]?.[1]?.body).toBe(
+      JSON.stringify({ draft: false, make_latest: makeLatest }),
+    );
   });
 
   it("handles a 204 response from deleteRef", async () => {
@@ -201,7 +270,14 @@ describe("GitHub", () => {
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ message: "unavailable" }, { status: 503 }));
 
-    await expect(client(fetcher).createDraft("v1.2.3", sha)).rejects.toThrow("HTTP 503");
+    await expect(
+      client(fetcher).createDraft({
+        tag: "v1.2.3",
+        commit: sha,
+        prerelease: false,
+        previousTag: undefined,
+      }),
+    ).rejects.toThrow("HTTP 503");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 

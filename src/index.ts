@@ -91,7 +91,14 @@ async function main() {
         v.picklist(["major", "minor", "patch"]),
         getInput("release-type", { required: true }),
       );
-      outputs = await prepare(config, context, services, type);
+      const prerelease = getInput("prerelease");
+      outputs = await prepare(
+        config,
+        context,
+        services,
+        type,
+        prerelease === "" ? undefined : prerelease,
+      );
     } else if (mode === "draft") {
       outputs = await draft(config, context, services);
     } else {

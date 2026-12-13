@@ -23,9 +23,9 @@ function services() {
       apply: vi.fn<PrepareServices["preparation"]["apply"]>().mockResolvedValue([]),
     },
     releases: {
-      currentVersion: vi
-        .fn<PrepareServices["releases"]["currentVersion"]>()
-        .mockResolvedValue("1.2.2"),
+      nextVersion: vi
+        .fn<PrepareServices["releases"]["nextVersion"]>()
+        .mockResolvedValue({ previousVersion: "1.2.2", version: "1.2.3" }),
       assertBaseCommit: vi.fn<PrepareServices["releases"]["assertBaseCommit"]>(),
       assertTagAvailable: vi.fn<PrepareServices["releases"]["assertTagAvailable"]>(),
       createPreparation: vi.fn<PrepareServices["releases"]["createPreparation"]>(),
@@ -52,18 +52,30 @@ describe("prepare", () => {
 
     const order = [
       releases.assertBaseCommit,
-      releases.currentVersion,
+      releases.nextVersion,
       preparation.plan,
       releases.assertTagAvailable,
       preparation.apply,
       releases.createPreparation,
     ].map((method) => method.mock.invocationCallOrder[0]);
     expect(order).toEqual([...order].sort((left, right) => Number(left) - Number(right)));
-    expect(releases.currentVersion).toHaveBeenCalledWith(config.tagPrefix);
-    expect(preparation.plan).toHaveBeenCalledWith(config, sha, "1.2.2", "patch");
+    expect(releases.nextVersion).toHaveBeenCalledWith(config.tagPrefix, "patch", undefined);
+    expect(preparation.plan).toHaveBeenCalledWith(config, sha, "1.2.2", "1.2.3");
     expect(preparation.apply).toHaveBeenCalledWith(config, plan);
     expect(releases.createPreparation).toHaveBeenCalledWith(
       expect.objectContaining({ baseCommit: sha, tag: plan.tag, changes: [] }),
+    );
+  });
+
+  it("passes the prerelease identifier to version calculation", async () => {
+    const dependencies = services();
+
+    await prepare(config, context(), dependencies, "minor", "beta");
+
+    expect(dependencies.releases.nextVersion).toHaveBeenCalledWith(
+      config.tagPrefix,
+      "minor",
+      "beta",
     );
   });
 
@@ -102,7 +114,7 @@ describe("prepare", () => {
 
   it("does not change packages or PRs when fetching tags fails", async () => {
     const dependencies = services();
-    dependencies.releases.currentVersion.mockRejectedValue(new Error("tags unavailable"));
+    dependencies.releases.nextVersion.mockRejectedValue(new Error("tags unavailable"));
 
     await expect(prepare(config, context(), dependencies, "patch")).rejects.toThrow(
       "tags unavailable",
